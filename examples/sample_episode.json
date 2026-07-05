@@ -1,0 +1,40 @@
+{
+  "episode": {
+    "number": 1,
+    "date": "2026-07-05",
+    "title": "Emily Reports — July 5, 2026",
+    "rundown": "Tech for creators, local business spotlight, community events"
+  },
+  "segments": [
+    {
+      "id": "greeting",
+      "type": "anchor",
+      "camera": "anchor_close",
+      "script": "Good evening, I'm Emily, and this is Emily Reports. Tonight: a new wave of tools is putting broadcast-quality production into the hands of everyday creators. Plus, a local business spotlight you won't want to miss. Stay with us."
+    },
+    {
+      "id": "story_1",
+      "type": "anchor",
+      "camera": "anchor_close",
+      "script": "Our top story tonight: open-source AI video tools are leveling the playing field. Independent filmmakers and small studios now have access to the same face enhancement, color grading, and lip-sync technology that major networks use — all running on consumer hardware. The implications for local content creators are enormous."
+    },
+    {
+      "id": "story_2",
+      "type": "anchor",
+      "camera": "anchor_wide",
+      "script": "In tonight's community spotlight: a beloved local restaurant is celebrating thirty years of serving the neighborhood. What started as a family kitchen has become a cornerstone of the community — and they are still innovating, launching a new line of sauces you can take home."
+    },
+    {
+      "id": "story_3",
+      "type": "anchor",
+      "camera": "anchor_close",
+      "script": "Before we go: the weekend forecast looks clear, with highs in the upper eighties. Perfect weather for the community block party happening Saturday at the park. Live music, food trucks, and activities for the whole family — and it is all free."
+    },
+    {
+      "id": "signoff",
+      "type": "anchor",
+      "camera": "anchor_tight",
+      "script": "That's our report for tonight. I'm Emily. From all of us here at Emily Reports, thank you for watching — and we'll see you tomorrow."
+    }
+  ]
+}
