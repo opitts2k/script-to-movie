@@ -42,6 +42,9 @@ one character or show.
 - A DejaVu font (usually preinstalled on Linux at
   `/usr/share/fonts/truetype/dejavu/`) — override `FONT_BOLD`/`FONT_REG`
   at the top of the script if yours live elsewhere.
+- **Optional, for zero-footage "virtual anchor desk" mode:** a `blender`
+  binary (4.x recommended) and a studio `.blend` asset. See
+  [Zero-footage mode](#zero-footage-virtual-anchor-desk-mode) below.
 
 ## Quick start
 
@@ -60,6 +63,41 @@ That's it — the tool will:
 4. Build title cards for bumpers/intros/outros
 5. Build placeholder captions for b-roll slots
 6. Crossfade everything together into one finished MP4
+
+## Zero-footage "virtual anchor desk" mode
+
+Don't have any source footage at all? Swap `--footage` for `--studio-blend`
+and point it at a Blender news-studio `.blend` asset. Instead of cutting a
+window of real footage, each narrated segment renders against a static
+background plate captured from a camera inside the `.blend` scene:
+
+```bash
+python3 script_to_movie.py \
+  --script examples/studio_test_episode.json \
+  --studio-blend /path/to/NewsStudio012.blend \
+  --output out/virtual_anchor_episode.mp4
+```
+
+Notes:
+- Requires a working `blender` binary on PATH, or pass `--blender-bin` /
+  set `BLENDER_BIN`.
+- Each unique camera angle is rendered once and cached (by blend-file +
+  camera + resolution) in `<workdir>/_studio_cache/`, so re-running the
+  same script is fast after the first render.
+- Pick the camera angle per-segment with a `"camera"` field in the script
+  (e.g. `"camera": "anchor_wide"`). Built-in presets (`anchor_wide`,
+  `anchor_medium`, `anchor_close`, `anchor_tight`) are defined in
+  `blender_stage.py`'s `DEFAULT_CAMERA_PRESETS` — remap them (or pass a
+  literal camera object name) with `--studio-camera-presets your_map.json`
+  if you swap in a different studio asset.
+- `--studio-default-camera` sets the fallback camera for segments that
+  don't specify their own `"camera"` field.
+- `--studio-width` / `--studio-height` control render resolution
+  (default 1280x720).
+- This mode still uses the same free local TTS narration and the same
+  chyron/ticker/LIVE-badge/clock overlay treatment — the only thing that
+  changes is where the background pixels come from.
+
 
 ## Script format
 

@@ -1,0 +1,27 @@
+{
+  "episode": {
+    "title": "Virtual Anchor Desk Test"
+  },
+  "segments": [
+    {
+      "id": "intro",
+      "type": "title_card",
+      "duration": 2,
+      "lines": [["VIRTUAL ANCHOR DESK — TEST", 28, "#22D3EE"]]
+    },
+    {
+      "id": "greeting",
+      "type": "anchor",
+      "camera": "anchor_medium",
+      "script": "Good evening, this is a test of the open source virtual anchor desk pipeline.",
+      "lower_third": {"name": "EMILY", "title": "Virtual Studio Test"}
+    },
+    {
+      "id": "signoff",
+      "type": "anchor",
+      "camera": "anchor_close",
+      "script": "That concludes the test broadcast. Thanks for watching.",
+      "lower_third": {"name": "EMILY", "title": "Virtual Studio Test"}
+    }
+  ]
+}

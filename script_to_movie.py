@@ -60,6 +60,14 @@ USAGE
   # Publish straight into a Soulaan-TV-style content library:
   python3 script_to_movie.py --script episode.json --footage footage.mp4 \\
       --publish /opt/EMILYMOVIEMAKER/content/news --news-date 2026-07-05
+
+  # Zero-footage "virtual anchor desk" mode — render backgrounds straight
+  # from a Blender news-studio asset instead of reusing source footage.
+  # Per-segment "camera" fields (e.g. "anchor_wide", "anchor_close") pick
+  # the angle; see blender_stage.py for the preset -> camera-object map.
+  python3 script_to_movie.py --script episode.json \\
+      --studio-blend /path/to/NewsStudio012.blend \\
+      --output my_episode.mp4
 """
 from __future__ import annotations
 
@@ -71,8 +79,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+try:
+    from blender_stage import render_camera_still, resolve_camera, load_presets
+except ImportError:
+    render_camera_still = resolve_camera = load_presets = None  # studio mode unavailable
+
 FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 FONT_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+
 
 DEFAULT_VOICE = "en-US-AriaNeural"
 
@@ -243,8 +257,60 @@ def cut_talking_segment(out_path: str, source: str, ss: float, dur: float,
     return run(cmd, f"Segment footage: {name} — {title or '(no title)'}")
 
 
+def cut_studio_segment(out_path: str, still_image: str, dur: float,
+                       name: str, title: str, ticker_text: str, w: int, h: int, fps: int,
+                       show_chyron: bool = True, show_ticker: bool = True,
+                       show_live_badge: bool = True, show_time: bool = True) -> bool:
+    """Same overlay treatment as cut_talking_segment(), but the source is a
+    single static Blender-rendered studio still (looped for `dur` seconds)
+    instead of a window of real footage."""
+    filters = [BASE_FILTERS, f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"]
+
+    if show_chyron:
+        safe_name = escape_drawtext(name)
+        safe_title = escape_drawtext(title)
+        filters.append(
+            f"drawbox=x=0:y=ih-ih/4:w=iw:h=ih/6:color=black@0.7:t=fill,"
+            f"drawtext=text='{safe_name}':fontsize=26:fontcolor=white:"
+            f"x=20:y=h-h/4+8:fontfile={FONT_BOLD},"
+            f"drawtext=text='{safe_title}':fontsize=16:fontcolor=#CCCCCC:"
+            f"x=20:y=h-h/4+40:fontfile={FONT_REG}"
+        )
+
+    if show_ticker and ticker_text:
+        safe_ticker = escape_drawtext(ticker_text)
+        filters.append(
+            f"drawtext=text='{safe_ticker}':"
+            f"fontsize=14:fontcolor=white:fontfile={FONT_REG}:"
+            f"x=w-mod(t*60\\,w+tw):y=h-22:borderw=1:bordercolor=black@0.8"
+        )
+
+    if show_live_badge:
+        filters.append(
+            f"drawbox=x=15:y=15:w=60:h=28:color=red@0.9:t=fill,"
+            f"drawtext=text='LIVE':fontsize=18:fontcolor=white:"
+            f"x=22:y=18:fontfile={FONT_BOLD}"
+        )
+
+    if show_time:
+        filters.append(
+            f"drawtext=text='%{{localtime\\:%H\\:%M}}':fontsize=16:fontcolor=white:"
+            f"x=w-80:y=20:fontfile={FONT_REG}:borderw=1:bordercolor=black@0.5"
+        )
+
+    vf = ",".join(filters)
+    cmd = (
+        f'ffmpeg -y -loop 1 -i "{still_image}" -t {dur} '
+        f'-f lavfi -i anullsrc=r=44100:cl=stereo '
+        f'-vf "{vf}" -r {fps} '
+        f'-c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac -shortest "{out_path}"'
+    )
+    return run(cmd, f"Studio segment: {name} — {title or '(no title)'}")
+
+
 def mux_audio_to_video(video_path: str, audio_path: str, output_path: str) -> bool:
     """Mux TTS audio onto the cut segment, matching duration to the narration."""
+
     audio_dur = get_duration(audio_path)
     video_dur = get_duration(video_path)
     if audio_dur <= 0:
@@ -350,20 +416,36 @@ async def build_movie(script_path: Path, footage: str | None, output: Path,
                       xfade: float, ticker_text: str,
                       show_chyron: bool, show_ticker: bool,
                       show_live_badge: bool, show_time: bool,
-                      workdir: Path) -> bool:
+                      workdir: Path,
+                      studio_blend: str | None = None,
+                      studio_camera_presets: str | None = None,
+                      studio_default_camera: str | None = None,
+                      blender_bin: str | None = None,
+                      studio_width: int = 1280,
+                      studio_height: int = 720) -> bool:
     workdir.mkdir(parents=True, exist_ok=True)
     show = load_script(script_path)
     segments = show["segments"]
     print(f"🎬 SCRIPT-TO-MOVIE: {show['title']}")
     print(f"   {len(segments)} segment(s) in script\n")
 
+    studio_mode = bool(studio_blend)
+    if studio_mode and render_camera_still is None:
+        print("✗ --studio-blend given but blender_stage.py could not be imported.", file=sys.stderr)
+        return False
+    camera_presets = load_presets(studio_camera_presets) if studio_mode else {}
+    studio_still_cache: dict[str, str] = {}
+
     w, h = (480, 832)
     if footage:
         w, h = get_dims(footage)
+    elif studio_mode:
+        w, h = studio_width, studio_height
     fps = 24
 
     source_dur = get_duration(footage) if footage else 0.0
     cursor = 2.0  # skip first couple seconds of source footage (often unstable)
+
 
     clips: list[str] = []
     for i, seg in enumerate(segments):
@@ -391,8 +473,8 @@ async def build_movie(script_path: Path, footage: str | None, output: Path,
                 clips.append(broll)
 
         elif kind == "talking":
-            if not footage:
-                print(f"  ⚠ Skipping talking segment '{sid}': no --footage supplied", file=sys.stderr)
+            if not footage and not studio_mode:
+                print(f"  ⚠ Skipping talking segment '{sid}': no --footage or --studio-blend supplied", file=sys.stderr)
                 continue
             text = seg["script"]
             audio_path = str(workdir / f"{i:02d}_{sid}.mp3")
@@ -400,26 +482,54 @@ async def build_movie(script_path: Path, footage: str | None, output: Path,
                 print(f"  ⚠ TTS failed for '{sid}', skipping segment", file=sys.stderr)
                 continue
             audio_dur = get_duration(audio_path)
-
-            # Pick a window of source footage; wrap around if we run past the end.
-            need = audio_dur + 1.5
-            if source_dur and cursor + need > source_dur:
-                cursor = 1.0
-            ss = cursor if source_dur else 0.0
-            cursor += need + 3.0  # advance + gap for next segment's variety
-
             name, title = segment_display(seg)
-            raw = str(workdir / f"{i:02d}_{sid}_raw.mp4")
-            if not cut_talking_segment(
-                raw, footage, ss, need, name, title, ticker_text,
-                show_chyron=show_chyron, show_ticker=show_ticker,
-                show_live_badge=show_live_badge, show_time=show_time,
-            ):
-                continue
+
+            if footage:
+                # Pick a window of source footage; wrap around if we run past the end.
+                need = audio_dur + 1.5
+                if source_dur and cursor + need > source_dur:
+                    cursor = 1.0
+                ss = cursor if source_dur else 0.0
+                cursor += need + 3.0  # advance + gap for next segment's variety
+
+                raw = str(workdir / f"{i:02d}_{sid}_raw.mp4")
+                if not cut_talking_segment(
+                    raw, footage, ss, need, name, title, ticker_text,
+                    show_chyron=show_chyron, show_ticker=show_ticker,
+                    show_live_badge=show_live_badge, show_time=show_time,
+                ):
+                    continue
+            else:
+                # Studio mode: render (or reuse cached render of) the
+                # requested camera angle as a static background plate.
+                cam_key = seg.get("camera") or studio_default_camera
+                cam_name = resolve_camera(cam_key, camera_presets)
+                still = studio_still_cache.get(cam_name)
+                if still is None:
+                    still = render_camera_still(
+                        studio_blend, cam_name, w, h,
+                        cache_dir=str(workdir / "_studio_cache"),
+                        blender_bin=blender_bin,
+                    )
+                    if still:
+                        studio_still_cache[cam_name] = still
+                if not still:
+                    print(f"  ⚠ Studio render failed for '{sid}' (camera={cam_name}), skipping segment", file=sys.stderr)
+                    continue
+
+                need = audio_dur + 1.5
+                raw = str(workdir / f"{i:02d}_{sid}_raw.mp4")
+                if not cut_studio_segment(
+                    raw, still, need, name, title, ticker_text, w, h, fps,
+                    show_chyron=show_chyron, show_ticker=show_ticker,
+                    show_live_badge=show_live_badge, show_time=show_time,
+                ):
+                    continue
 
             talking = str(workdir / f"{i:02d}_{sid}_talking.mp4")
             if mux_audio_to_video(raw, audio_path, talking):
                 clips.append(talking)
+
 
         else:
             print(f"  · Skipping unsupported segment '{sid}' (type={seg.get('type')})")
@@ -461,7 +571,24 @@ def main() -> int:
     ap.add_argument("--script", required=True, type=Path, help="Path to episode/script JSON")
     ap.add_argument("--footage", type=str, default=None,
                     help="Source talking-head video to reuse for narrated segments")
+    ap.add_argument("--studio-blend", type=str, default=None,
+                    help="Path to a Blender .blend news-studio asset. When given "
+                         "(and --footage is omitted), narrated segments render "
+                         "against a static virtual-studio background plate instead "
+                         "of reusing source footage — a fully zero-footage mode.")
+    ap.add_argument("--studio-camera-presets", type=str, default=None,
+                    help="Optional JSON file mapping preset names (e.g. 'anchor_wide') "
+                         "to camera object names in --studio-blend, merged over the "
+                         "built-in defaults in blender_stage.py")
+    ap.add_argument("--studio-default-camera", type=str, default=None,
+                    help="Camera preset/name to use for talking segments that don't "
+                         "specify their own 'camera' field (default: first preset)")
+    ap.add_argument("--blender-bin", type=str, default=None,
+                    help="Path to the blender executable (default: $BLENDER_BIN or 'blender' on PATH)")
+    ap.add_argument("--studio-width", type=int, default=1280, help="Studio render width (studio mode)")
+    ap.add_argument("--studio-height", type=int, default=720, help="Studio render height (studio mode)")
     ap.add_argument("--output", type=Path, default=Path("movie_output.mp4"))
+
     ap.add_argument("--voice", default=DEFAULT_VOICE, help="edge-tts voice name")
     ap.add_argument("--rate", default="+0%", help="edge-tts speech rate delta")
     ap.add_argument("--pitch", default="+0Hz", help="edge-tts pitch delta")
@@ -498,7 +625,14 @@ def main() -> int:
         show_live_badge=not args.no_live_badge,
         show_time=not args.no_time,
         workdir=workdir,
+        studio_blend=args.studio_blend,
+        studio_camera_presets=args.studio_camera_presets,
+        studio_default_camera=args.studio_default_camera,
+        blender_bin=args.blender_bin,
+        studio_width=args.studio_width,
+        studio_height=args.studio_height,
     ))
+
     if not ok:
         return 1
 
